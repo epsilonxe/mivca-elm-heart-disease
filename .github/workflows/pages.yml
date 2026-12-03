@@ -23,7 +23,8 @@ jobs:
         with:
           node-version: 22
       - name: JS/Python parity test
-        run: node --test web/test/
+        working-directory: web
+        run: node --test test/*.test.mjs
 
   deploy:
     needs: test
