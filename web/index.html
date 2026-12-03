@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>การจำแนกโรคหัวใจด้วย ELM ที่ฝึกด้วย MIVCA</title>
+<style>
+  :root {
+    --bg:#eef1f5; --card:#fff; --ink:#18232f; --mut:#5b6877; --line:#dde3ea; --soft:#f5f7fa;
+    --acc:#1f5fa8; --acc-soft:#e6eff9;
+    --low:#2f9e8f; --mid:#e3a72f; --high:#c8433b;      /* gauge zones */
+    --up:#c8433b; --down:#2a7f9e;                       /* contribution direction */
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; }
+  body { background:var(--bg); color:var(--ink); line-height:1.4; font-size:14px;
+         font-family:"Sarabun","Noto Sans Thai",-apple-system,"Helvetica Neue",Arial,sans-serif;
+         height:100vh; display:grid; grid-template-rows:auto minmax(0,1fr) auto; }
+  .num { font-variant-numeric:tabular-nums; }
+
+  /* top bar */
+  header { background:linear-gradient(120deg,#143e73,#1f5fa8); color:#fff; padding:8px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left)); min-height:48px;
+           display:flex; align-items:center; justify-content:space-between; gap:8px 12px; }
+  header h1 { margin:0; font-size:1.1rem; min-width:0; }
+  header h1 small { font-weight:400; opacity:.85; font-size:.8rem; margin-left:10px; }
+  .hright { display:flex; align-items:center; gap:8px; flex:none; }
+  .hbtn { background:transparent; color:#fff; border:1px solid rgba(255,255,255,.55); border-radius:999px; font-size:.78rem; font-weight:600; padding:0 12px; line-height:22px; white-space:nowrap; }
+  .hbtn:hover { background:rgba(255,255,255,.18); }
+  .hbtn:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+  .lang { display:inline-flex; border:1px solid rgba(255,255,255,.55); border-radius:999px; overflow:hidden; }
+  .lang button { border:0; border-radius:0; background:transparent; color:#fff; font-size:.76rem; font-weight:700; padding:0 11px; line-height:22px; letter-spacing:.03em; }
+  .lang button:hover { background:rgba(255,255,255,.18); }
+  .lang button[aria-pressed=true] { background:#fff; color:#143e73; }
+  .lang button:focus-visible { outline:3px solid #fff; outline-offset:-3px; }
+
+  /* main */
+  main { display:grid; grid-template-columns:390px minmax(0,1fr); gap:12px; padding:10px 14px; min-height:0; }
+  .left { display:flex; flex-direction:column; min-height:0; gap:8px; }
+  .right { display:grid; grid-template-rows:auto minmax(0,1fr); gap:10px; min-height:0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; box-shadow:0 1px 2px rgba(20,40,70,.04); min-height:0; }
+  .card h2 { margin:0 0 6px; font-size:.95rem; }
+
+  button { font:inherit; font-size:.8rem; padding:3px 12px; border-radius:999px; border:1px solid var(--acc); background:#fff; color:var(--acc); cursor:pointer; }
+  button:hover { background:var(--acc-soft); }
+  button:focus-visible, input:focus-visible, .seg input:focus-visible + span, [role=tab]:focus-visible { outline:3px solid #8db8ec; outline-offset:2px; }
+  .presets { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .presets b { font-size:.78rem; color:var(--mut); font-weight:600; margin-right:2px; }
+
+  /* tabs */
+  .tabs { display:grid; grid-template-columns:repeat(2,1fr); gap:4px; }
+  [role=tab] { font:inherit; text-align:left; padding:6px 10px; border:1px solid var(--line); border-bottom:none; border-radius:10px 10px 0 0;
+               background:#e3e8ee; color:var(--mut); cursor:pointer; min-width:0; }
+  [role=tab] b { display:block; font-size:.82rem; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  [role=tab] span { display:block; font-size:.7rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  [role=tab][aria-selected=true] { background:#fff; color:var(--acc); box-shadow:0 -2px 0 var(--acc) inset; }
+  .panel { flex:1; min-height:0; overflow:auto; margin-top:-8px; border-top-left-radius:0; border-top-right-radius:0; padding-top:14px; }
+  .panel[hidden] { display:none; }
+  .field { margin-bottom:clamp(12px,2.4vh,24px); } .field:last-child { margin-bottom:0; }
+  .lab { display:flex; justify-content:space-between; align-items:baseline; gap:8px; font-weight:600; font-size:.88rem; margin-bottom:4px; }
+  .lab small { font-weight:400; color:var(--mut); }
+  .ctl { display:grid; grid-template-columns:1fr 74px; gap:10px; align-items:center; }
+  input[type=number] { width:100%; padding:3px 8px; font:inherit; text-align:right; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  input[type=number].bad { border-color:var(--high); background:#fdf1f0; }
+  input[type=range] { -webkit-appearance:none; appearance:none; width:100%; height:22px; background:transparent; margin:0; }
+  input[type=range]::-webkit-slider-runnable-track { height:7px; border-radius:4px;
+    background:linear-gradient(to right,#dde3ea 0 var(--lo),#a9c8ea var(--lo) var(--hi),#dde3ea var(--hi) 100%); }
+  input[type=range]::-moz-range-track { height:7px; border-radius:4px;
+    background:linear-gradient(to right,#dde3ea 0 var(--lo),#a9c8ea var(--lo) var(--hi),#dde3ea var(--hi) 100%); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:20px; height:20px; border-radius:50%; background:var(--acc); border:3px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.35); margin-top:-7px; }
+  input[type=range]::-moz-range-thumb { width:16px; height:16px; border-radius:50%; background:var(--acc); border:3px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.35); }
+  .ticks { display:flex; justify-content:space-between; color:var(--mut); font-size:.7rem; margin-top:-2px; }
+  .err { color:var(--high); font-size:.74rem; }
+  .seg { display:flex; flex-wrap:wrap; gap:5px; }
+  .seg label { margin:0; font-weight:400; }
+  .seg input { position:absolute; opacity:0; pointer-events:none; }
+  .seg span { display:block; padding:3px 10px; border:1px solid var(--line); border-radius:9px; background:var(--soft); font-size:.82rem; cursor:pointer; }
+  .seg input:checked + span { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; }
+  .seg span:hover { border-color:var(--acc); }
+  .legend { font-size:.74rem; color:var(--mut); margin:10px 0 0; }
+  .legend i { display:inline-block; width:18px; height:7px; border-radius:4px; background:#a9c8ea; vertical-align:middle; margin-right:4px; }
+
+  /* right: hero + drivers */
+  .hero { display:grid; grid-template-columns:280px minmax(0,1fr); gap:18px; align-items:center; padding:10px 18px; }
+  .gauge { display:block; width:100%; }
+  .needle { transform-origin:150px 150px; transition:transform .7s cubic-bezier(.2,.8,.2,1); }
+  @media (prefers-reduced-motion:reduce){ .needle { transition:none; } }
+  .eyebrow { font-size:.74rem; letter-spacing:.04em; color:var(--mut); font-weight:600; margin:0 0 4px; }
+  .vbadge { display:inline-flex; align-items:center; gap:8px; padding:5px 18px; border-radius:999px; color:#fff; font-weight:700; font-size:1.2rem; }
+  .vsub { color:var(--mut); font-size:.8rem; margin:4px 0 0; min-height:1.1em; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:8px 0; }
+  .stat { background:var(--soft); border-radius:10px; padding:4px 10px; }
+  .stat span { display:block; font-size:.7rem; color:var(--mut); }
+  .stat b { font-size:1.15rem; }
+  .drv { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .dchip { border-radius:10px; padding:4px 10px; font-size:.78rem; line-height:1.3; min-width:0; }
+  .dchip small { display:block; font-size:.68rem; font-weight:700; letter-spacing:.02em; }
+  .dchip.up { background:#fbeceb; color:#8f2d27; } .dchip.dn { background:#e4f1f6; color:#1d607a; }
+  .dchip.none { background:var(--soft); color:var(--mut); }
+  .note { font-size:.7rem; color:var(--mut); margin:6px 0 0; }
+  .drivers { display:flex; flex-direction:column; }
+  .dhead { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:2px; }
+  .dhead h2 { margin:0; } .dhead small { color:var(--mut); font-size:.74rem; }
+  .barwrap { flex:1; min-height:0; position:relative; overflow:hidden; }
+  .bars { display:block; position:absolute; left:0; top:0; }
+
+  /* about dialog */
+  dialog { border:0; border-radius:14px; padding:0; width:min(92vw,580px); max-height:84vh; box-shadow:0 12px 40px rgba(10,30,60,.35); color:var(--ink); }
+  dialog::backdrop { background:rgba(15,30,50,.45); }
+  .dh { display:flex; align-items:center; justify-content:space-between; padding:12px 18px; border-bottom:1px solid var(--line); position:sticky; top:0; background:#fff; }
+  .dh h2 { margin:0; font-size:1.05rem; }
+  .dbody { padding:6px 18px 16px; overflow:auto; max-height:calc(84vh - 56px); font-size:.88rem; }
+  .dbody h3 { font-size:.9rem; margin:14px 0 4px; color:var(--acc); }
+  .dbody p { margin:0 0 4px; } .dbody ul { margin:0; padding-left:18px; } .dbody li { margin:2px 0; }
+  .dbody table { width:100%; border-collapse:collapse; font-size:.84rem; }
+  .dbody th, .dbody td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .dbody th { color:var(--mut); font-weight:600; font-size:.76rem; }
+  .gz { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:-1px; }
+
+  /* footer */
+  footer { background:#fff; border-top:1px solid var(--line); padding:4px 14px; display:flex; align-items:center; gap:14px; font-size:.76rem; color:var(--mut); min-height:34px; }
+  .m { display:flex; align-items:baseline; gap:4px; white-space:nowrap; }
+  .m b { font-size:.95rem; color:var(--ink); }
+  .m small { font-size:.68rem; }
+  .sep { width:1px; align-self:stretch; background:var(--line); }
+  .disc { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+  /* small / short screens: stack and scroll */
+  @media (max-width:1000px), (max-height:600px) {
+    body { height:auto; display:block; }
+    main { display:block; padding:10px; }
+    .right { display:block; } .right .card { margin-top:10px; }
+    .hero { grid-template-columns:1fr; } .gauge { max-width:300px; margin:0 auto; }
+    .barwrap { flex:none; height:360px; }
+    footer { flex-wrap:wrap; padding:8px 14px calc(8px + env(safe-area-inset-bottom)); row-gap:4px; }
+    .disc { flex:1 1 100%; white-space:normal; }
+    #metrics { flex-wrap:wrap; gap:2px 12px !important; }
+    footer .m:first-child { flex:1 1 100%; }
+    .sep { display:none; }
+    main { padding-bottom:4px; }
+  }
+  @media (max-width:520px) {
+    header h1 small { display:none; }
+    header h1 { font-size:1rem; }
+    .presets button { padding:7px 14px; font-size:.84rem; }
+    [role=tab] { padding:9px 10px; }
+    .seg span { padding:8px 13px; font-size:.88rem; }
+    input[type=number] { padding:7px 8px; font-size:1rem; }
+    .stats { gap:6px; } .stat { padding:4px 8px; } .stat b { font-size:1rem; } .stat span { font-size:.66rem; }
+    .drv { grid-template-columns:1fr; }
+    .dhead { flex-direction:column; gap:2px; }
+    .card { padding:12px; }
+    .hero { padding:12px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1><span data-i="title"></span><small data-i="sub"></small></h1>
+  <div class="hright"><button type="button" class="hbtn" id="about-btn" aria-haspopup="dialog">ⓘ <span data-i="about"></span></button>
+    <div class="lang" role="group" aria-label="Language / ภาษา" id="lang"><button type="button" data-l="th" aria-pressed="true">TH</button><button type="button" data-l="en" aria-pressed="false">EN</button></div></div>
+</header>
+
+<main>
+  <section class="left" data-ia="aLeft">
+    <div class="presets"><b data-i="examples"></b>
+      <button type="button" id="p-high" data-i="pHigh"></button>
+      <button type="button" id="p-low" data-i="pLow"></button>
+      <button type="button" id="p-avg" data-i="pAvg"></button>
+    </div>
+    <div class="tabs" role="tablist" id="tabs" data-ia="aTabs"></div>
+    <div id="panels" style="display:contents"></div>
+  </section>
+
+  <section class="right" data-ia="aRight">
+    <div class="card hero">
+      <svg class="gauge" id="gauge" viewBox="0 -8 300 198" role="img" data-ia="aGauge"></svg>
+      <div aria-live="polite">
+        <p class="eyebrow" data-i="eyebrow"></p>
+        <span class="vbadge" id="vbadge"></span>
+        <p class="vsub" id="vsub"></p>
+        <div class="stats num">
+          <div class="stat"><span data-i="stBase"></span><b id="st-base"></b></div>
+          <div class="stat"><span data-i="stScore"></span><b id="st-score"></b></div>
+          <div class="stat"><span data-i="stThr"></span><b id="st-thr"></b></div>
+        </div>
+        <div class="drv"><div class="dchip up" id="chip-up"></div><div class="dchip dn" id="chip-dn"></div></div>
+        <p class="note" data-i="note"></p>
+      </div>
+    </div>
+
+    <div class="card drivers">
+      <div class="dhead"><h2 data-i="dTitle"></h2><small data-i="dSub"></small></div>
+      <div class="barwrap"><svg class="bars" id="bars" role="img" data-ia="aBars" preserveAspectRatio="xMidYMid meet"></svg></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="m"><span id="testlbl"></span></div>
+  <div id="metrics" style="display:flex;gap:14px"></div>
+  <div class="sep"></div>
+  <div class="disc" id="disc"></div>
+</footer>
+
+<dialog id="about" aria-labelledby="about-t">
+  <div class="dh"><h2 id="about-t"></h2><button type="button" id="about-x" data-ia="close">✕</button></div>
+  <div class="dbody" id="about-b"></div>
+</dialog>
+
+<script src="model.js"></script>
+<script src="elm.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const INFO = MODEL.feature_info, P = MODEL.preprocess, THR = MODEL.threshold;
+const GROUPS = [
+  ['tab1', ['age', 'sex', 'cp', 'thalach', 'oldpeak']],
+  ['tab2', ['slope', 'restecg', 'ca', 'thal']],
+];
+/* ---------- i18n ---------- */
+const T = {
+  th: {
+    title: 'ระบบจำแนกโรคหัวใจ', sub: 'ต้นแบบคัดกรองความเสี่ยงโรคหัวใจ', about: 'เกี่ยวกับ', close: 'ปิด', aboutTitle: 'เกี่ยวกับแบบจำลองนี้', htmlTitle: 'การจำแนกโรคหัวใจด้วย ELM ที่ฝึกด้วย MIVCA',
+    examples: 'ตัวอย่าง', pHigh: 'เสี่ยงสูง', pLow: 'เสี่ยงต่ำ', pAvg: 'ค่าเฉลี่ยประชากร',
+    aLeft: 'ข้อมูลผู้ป่วย', aTabs: 'กลุ่มข้อมูลนำเข้า', aRight: 'ผลการทำนาย', aGauge: 'มาตรวัดคะแนน ELM', aBars: 'กราฟแสดงการมีส่วนร่วมของแต่ละปัจจัย',
+    tab1: 'ผู้ป่วยและอาการ', tab2: 'ผลตรวจ',
+    legend: 'แถบฟ้าอ่อน = ช่วงปกติของข้อมูลฝึกสอน (เฉลี่ย ± 1 SD)',
+    eyebrow: 'ผลการจำแนก', stBase: 'ค่าฐาน (ผู้ป่วยอ้างอิง)', stScore: 'คะแนน ELM', stThr: 'เกณฑ์ตัดสิน',
+    note: 'คะแนนเป็นค่าผลลัพธ์ดิบของ ELM ไม่ใช่ความน่าจะเป็น · มีโรคเมื่อคะแนน > เกณฑ์',
+    dTitle: 'ปัจจัยที่ส่งผลต่อผลลัพธ์', dSub: 'ค่า Shapley เทียบผู้ป่วยอ้างอิง 20 ราย · ผลรวมทุกแท่ง = คะแนน − ค่าฐาน',
+    pos: 'มีแนวโน้มเป็นโรคหัวใจ', neg: 'ไม่มีแนวโน้มเป็นโรคหัวใจ',
+    subMid: 'คะแนนอยู่ใกล้เกณฑ์ — ควรตีความอย่างระมัดระวัง', subPos: 'คะแนนสูงกว่าเกณฑ์ตัดสิน', subNeg: 'คะแนนต่ำกว่าเกณฑ์ตัดสิน',
+    chipUp: '▲ เพิ่มคะแนนมากที่สุด', chipDn: '▼ ลดคะแนนมากที่สุด', chipUp0: '▲ เพิ่มคะแนน', chipDn0: '▼ ลดคะแนน', none: 'ไม่มีปัจจัยเด่น',
+    axNo: '◀ ไม่มีโรค', axYes: 'มีโรค ▶', thrLbl: 'เกณฑ์',
+    range: (a, b) => `ค่าต้องอยู่ระหว่าง ${a} – ${b}`,
+    test: (n) => `ชุดทดสอบ ${n} ราย:`, cv: 'CV 5 ส่วน',
+    disc: 'เพื่อการศึกษาและวิจัยเท่านั้น ไม่ใช่เครื่องมือวินิจฉัยทางการแพทย์ · ประมวลผลบนเบราว์เซอร์ทั้งหมด ไม่ส่งข้อมูลออกภายนอก',
+    discFull: 'เพื่อการศึกษาและวิจัยเท่านั้น ใช้ข้อมูล Heart Disease (Kaggle) ไม่ใช่เครื่องมือวินิจฉัยทางการแพทย์ และไม่สามารถทดแทนการวินิจฉัยของแพทย์ · ประมวลผลบนเบราว์เซอร์ทั้งหมด ไม่ส่งข้อมูลออกภายนอก',
+    yr: 'ปี',
+    about1: 'คืออะไร', about1b: 'ต้นแบบเพื่อการศึกษา ประเมินว่าข้อมูลของผู้ป่วยมีลักษณะคล้ายผู้ป่วยโรคหัวใจในชุดข้อมูลสาธารณะมากเพียงใด ไม่ใช่การวินิจฉัย',
+    about2: 'ทำงานอย่างไร',
+    about2b: (J, act, ntr, nte) => `โครงข่ายประสาทเทียมแบบ ELM (โหนดซ่อน ${J} โหนด ฟังก์ชันกระตุ้น ${act}) ที่ฝึกน้ำหนักด้วยอัลกอริทึม MIVCA จากงานวิจัย ใช้ข้อมูล Heart Disease (Kaggle) ฝึกสอน ${ntr} ราย และทดสอบกับผู้ป่วยที่ไม่เคยใช้ฝึก ${nte} ราย`,
+    about3: 'อ่านผลอย่างไร',
+    about3b: ['คะแนน ELM สูงกว่าเกณฑ์ 0.5 → จำแนกว่ามีแนวโน้มเป็นโรค (เป็นคะแนนดิบ ไม่ใช่ความน่าจะเป็น)',
+      'มาตรวัด: <span class="gz" style="background:#2f9e8f"></span>เขียว = ต่ำ · <span class="gz" style="background:#e8b03a"></span>เหลือง = ใกล้เกณฑ์ (0.35–0.65) · <span class="gz" style="background:#cf4b43"></span>แดง = สูง',
+      'แผนภูมิแท่ง: ปัจจัยแต่ละตัวดันคะแนนขึ้น (แดง) หรือลง (น้ำเงิน) เมื่อเทียบกับผู้ป่วยอ้างอิง 20 ราย (ค่า Shapley)'],
+    about4: 'ตัวชี้วัดประสิทธิภาพ', aboutCols: ['ตัวชี้วัด', 'ความหมาย', 'ชุดทดสอบ', 'CV 5 ส่วน'],
+    gl: { accuracy: ['Acc (Accuracy)', 'สัดส่วนที่จำแนกถูกต้องทั้งหมด'], precision: ['Prec (Precision)', 'เมื่อทำนายว่าเป็นโรค ถูกต้องกี่ %'],
+          recall: ['Rec (Recall)', 'พบผู้ป่วยจริงได้กี่ %'], f1: ['F1', 'ค่าเฉลี่ยฮาร์มอนิกของ Prec และ Rec'] },
+    about5: 'ข้อจำกัด',
+  },
+  en: {
+    title: 'Heart Disease Classifier', sub: 'Heart-disease risk screening demo', about: 'About', close: 'Close', aboutTitle: 'About this model', htmlTitle: 'Heart disease classification with an ELM trained by MIVCA',
+    examples: 'Examples', pHigh: 'High risk', pLow: 'Low risk', pAvg: 'Population average',
+    aLeft: 'Patient data', aTabs: 'Input groups', aRight: 'Prediction', aGauge: 'ELM score gauge', aBars: 'Chart of each factor\'s contribution',
+    tab1: 'Patient & symptoms', tab2: 'Test results',
+    legend: 'Light-blue band = normal range of training data (mean ± 1 SD)',
+    eyebrow: 'Classification result', stBase: 'Baseline (reference patients)', stScore: 'ELM score', stThr: 'Decision threshold',
+    note: 'Score is the raw ELM output, not a probability · disease when score > threshold',
+    dTitle: 'Contributing factors', dSub: 'Shapley values vs. 20 reference patients · sum of bars = score − baseline',
+    pos: 'Likely heart disease', neg: 'Unlikely heart disease',
+    subMid: 'Score is near the threshold — interpret with caution', subPos: 'Score is above the decision threshold', subNeg: 'Score is below the decision threshold',
+    chipUp: '▲ Largest increase', chipDn: '▼ Largest decrease', chipUp0: '▲ Increase', chipDn0: '▼ Decrease', none: 'No notable factor',
+    axNo: '◀ No disease', axYes: 'Disease ▶', thrLbl: 'Threshold',
+    range: (a, b) => `Value must be between ${a} and ${b}`,
+    test: (n) => `Test set (${n}):`, cv: '5-fold CV',
+    disc: 'For education and research only. Not a medical diagnostic tool · runs entirely in your browser; no data leaves it',
+    discFull: 'For education and research only. Uses the Heart Disease dataset (Kaggle). Not a medical diagnostic tool and no substitute for a physician\'s diagnosis · runs entirely in your browser; no data leaves it',
+    yr: 'yr',
+    about1: 'What this is', about1b: 'An educational demo that estimates how closely a patient\'s data resembles heart-disease cases in a public dataset. It is not a diagnosis.',
+    about2: 'How it works',
+    about2b: (J, act, ntr, nte) => `An ELM neural network (${J} hidden units, ${act} activation) whose output weights were trained with the MIVCA algorithm from the thesis. Trained on ${ntr} patients of the Heart Disease dataset (Kaggle) and tested on ${nte} unseen patients.`,
+    about3: 'How to read the result',
+    about3b: ['ELM score above the 0.5 threshold → classified as likely heart disease (a raw score, not a probability)',
+      'Gauge: <span class="gz" style="background:#2f9e8f"></span>green = low · <span class="gz" style="background:#e8b03a"></span>amber = near threshold (0.35–0.65) · <span class="gz" style="background:#cf4b43"></span>red = high',
+      'Bar chart: how each input pushed the score up (red) or down (blue) compared with 20 reference patients (Shapley values)'],
+    about4: 'Performance metrics', aboutCols: ['Metric', 'Meaning', 'Test set', '5-fold CV'],
+    gl: { accuracy: ['Acc (Accuracy)', 'Share of all patients classified correctly'], precision: ['Prec (Precision)', 'When it says "disease", how often it is right'],
+          recall: ['Rec (Recall)', 'Share of true patients it finds'], f1: ['F1', 'Harmonic mean of Prec and Rec'] },
+    about5: 'Limitations',
+  },
+};
+let lang = 'th';
+const L = (k, ...a) => { const v = T[lang][k]; return typeof v === 'function' ? v(...a) : v; };
+const fname = (c) => lang === 'en' ? INFO[c].en : INFO[c].th;
+const lvl = (c, v) => (lang === 'en' ? INFO[c].levels_en : INFO[c].levels)[v];
+const unit = (c) => lang === 'en' ? INFO[c].unit_en : INFO[c].unit;
+const STEP = { age: 1, thalach: 1, oldpeak: 0.1 };
+const state = {};
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const fmt = (c, v) => INFO[c].levels ? (c === 'sex' || c === 'ca' ? lvl(c, v) : `${v} · ${lvl(c, v)}`) : `${+(+v).toFixed(1)} ${unit(c)}`;
+const SH = { age: (v) => v + ' ' + L('yr'), sex: (v) => lvl('sex', v), cp: (v) => 'cp ' + v, thalach: (v) => v + ' bpm', oldpeak: (v) => 'ST ' + v,
+  slope: (v) => 'slope ' + v, restecg: (v) => 'ecg ' + v, ca: (v) => 'ca ' + v, thal: (v) => 'thal ' + v };
+const short = (c, v) => SH[c](+(+v).toFixed(1));
+
+/* ---------- tabs + inputs ---------- */
+const tabEls = [], panelEls = [];
+function selectTab(i, focus) {
+  tabEls.forEach((t, k) => { const on = k === i; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; panelEls[k].hidden = !on; });
+  if (focus) tabEls[i].focus();
+}
+(function build() {
+  const tabs = $('#tabs'), panels = $('#panels');
+  GROUPS.forEach(([title, feats], gi) => {
+    const t = document.createElement('button');
+    t.type = 'button'; t.setAttribute('role', 'tab'); t.id = 'tab' + (gi + 1); t.setAttribute('aria-controls', 'panel' + (gi + 1));
+    t.innerHTML = `<b id="tt${gi}"></b><span class="num" id="ts${gi}"></span>`;
+    t.addEventListener('click', () => selectTab(gi));
+    t.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight') { e.preventDefault(); selectTab((gi + 1) % GROUPS.length, true); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); selectTab((gi + GROUPS.length - 1) % GROUPS.length, true); }
+    });
+    tabs.appendChild(t); tabEls.push(t);
+    const card = document.createElement('div'); card.className = 'card panel'; card.id = 'panel' + (gi + 1);
+    card.setAttribute('role', 'tabpanel'); card.setAttribute('aria-labelledby', 'tab' + (gi + 1));
+    for (const c of feats) {
+      const f = INFO[c], d = document.createElement('div'); d.className = 'field';
+      if (f.levels) {
+        d.innerHTML = `<div class="lab" id="l-${c}"></div><div class="seg" role="radiogroup" aria-labelledby="l-${c}">` +
+          Object.keys(f.levels).map((v) =>
+            `<label id="ol-${c}-${v}"><input type="radio" name="${c}" value="${v}"><span id="os-${c}-${v}"></span></label>`).join('') + '</div>';
+      } else {
+        const mean = P.mean[c], sd = P.std[c];
+        const pc = (x) => (clamp(x, f.min, f.max) - f.min) / (f.max - f.min) * 100;
+        d.innerHTML = `<div class="lab"><label for="r-${c}" id="l-${c}"></label></div>
+          <div class="ctl"><input type="range" id="r-${c}" min="${f.min}" max="${f.max}" step="${STEP[c]}" style="--lo:${pc(mean - sd)}%;--hi:${pc(mean + sd)}%">
+          <input type="number" id="n-${c}" min="${f.min}" max="${f.max}" step="${STEP[c]}" inputmode="decimal"></div>
+          <div class="ticks num"><span>${f.min}</span><span>${f.max}</span></div><div class="err" id="e-${c}"></div>`;
+      }
+      card.appendChild(d);
+    }
+    if (gi === 0) card.insertAdjacentHTML('beforeend', '<p class="legend"><i></i><span id="legend"></span></p>');
+    panels.appendChild(card); panelEls.push(card);
+  });
+  for (const c of Object.keys(INFO)) {
+    if (INFO[c].levels) {
+      document.querySelectorAll(`input[name=${c}]`).forEach((el) => el.addEventListener('change', () => { state[c] = +el.value; update(); }));
+    } else {
+      const r = $('#r-' + c), n = $('#n-' + c), f = INFO[c], e = $('#e-' + c);
+      r.addEventListener('input', () => { n.value = r.value; n.classList.remove('bad'); e.textContent = ''; state[c] = +r.value; update(); });
+      n.addEventListener('input', () => {
+        const v = Number(n.value), ok = n.value !== '' && isFinite(v) && v >= f.min && v <= f.max;
+        n.classList.toggle('bad', !ok); e.textContent = ok ? '' : L('range', f.min, f.max);
+        if (ok) { r.value = v; state[c] = v; update(); }
+      });
+      n.addEventListener('change', () => { const v = clamp(Number(n.value) || f.min, f.min, f.max); n.value = v; r.value = v; state[c] = v; n.classList.remove('bad'); e.textContent = ''; update(); });
+    }
+  }
+})();
+
+function setAll(v) {
+  for (const c in v) {
+    state[c] = v[c];
+    if (INFO[c].levels) { const el = document.querySelector(`input[name=${c}][value="${v[c]}"]`); if (el) el.checked = true; }
+    else { $('#r-' + c).value = v[c]; $('#n-' + c).value = v[c]; $('#n-' + c).classList.remove('bad'); $('#e-' + c).textContent = ''; }
+  }
+  update();
+}
+const PRESETS = {
+  high: { age: 44, sex: 0, cp: 2, restecg: 1, thalach: 170, oldpeak: 0, slope: 2, ca: 0, thal: 2 },
+  low:  { age: 62, sex: 1, cp: 0, restecg: 1, thalach: 120, oldpeak: 2.5, slope: 1, ca: 2, thal: 3 },
+};
+$('#p-high').onclick = () => setAll(PRESETS.high);
+$('#p-low').onclick = () => setAll(PRESETS.low);
+$('#p-avg').onclick = () => {
+  const avg = {};
+  for (const c of MODEL.features) {
+    const i = MODEL.features.indexOf(c), col = MODEL.background.map((r) => r[i]);
+    avg[c] = INFO[c].levels ? +Object.entries(col.reduce((a, v) => (a[v] = (a[v] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1])[0][0]
+                            : Math.round(col.reduce((a, b) => a + b, 0) / col.length * 10) / 10;
+  }
+  setAll(avg);
+};
+
+/* ---------- gauge ---------- */
+const G = { lo: -0.25, hi: 1.25, cx: 150, cy: 150, r: 122, w: 15 };
+const ang = (s) => Math.PI * (1 - (clamp(s, G.lo, G.hi) - G.lo) / (G.hi - G.lo));
+const pt = (s, r) => [G.cx + r * Math.cos(ang(s)), G.cy - r * Math.sin(ang(s))];
+function arc(a, b, stroke, r = G.r, w = G.w, cap = 'butt') {
+  const [x1, y1] = pt(a, r), [x2, y2] = pt(b, r);
+  return `<path d="M${x1.toFixed(2)} ${y1.toFixed(2)} A${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linecap="${cap}"/>`;
+}
+function drawGauge() {
+  // zones as separate arcs with small gaps (gradient colours picked per zone)
+  const gap = 0.012, Z = [[G.lo, 0.35, '#2f9e8f'], [0.35, 0.65, '#e8b03a'], [0.65, G.hi, '#cf4b43']];
+  let s = arc(G.lo, G.hi, '#e8edf2', G.r, G.w + 6, 'round');
+  s += Z.map(([a, b, c], k) => arc(a + (k ? gap : 0.004), b - (k < 2 ? gap : 0.004), c, G.r, G.w, 'round')).join('');
+  for (let v = -0.25; v <= 1.2501; v += 0.25) {          // ticks
+    const major = Math.abs(v * 2 - Math.round(v * 2)) < 1e-6, [x1, y1] = pt(v, G.r - G.w / 2 - 5), [x2, y2] = pt(v, G.r - G.w / 2 - (major ? 12 : 8));
+    s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#9aa6b4" stroke-width="${major ? 1.6 : 1}"/>`;
+  }
+  for (const v of [0, 0.5, 1]) {
+    const [x, y] = pt(v, G.r - G.w / 2 - 22);
+    s += `<text x="${x}" y="${y + 4}" text-anchor="middle" font-size="11" fill="#5b6877" class="num">${v}</text>`;
+  }
+  const [mx, my] = pt(THR, G.r + G.w / 2 + 9), [m1x, m1y] = pt(THR, G.r + G.w / 2 + 1);   // threshold marker
+  s += `<polygon points="${m1x - 5},${my - 4} ${m1x + 5},${my - 4} ${m1x},${m1y + 1}" fill="#18232f" transform="rotate(0)"/>
+        <text x="${mx + 12}" y="${my - 3}" font-size="10" fill="#18232f" font-weight="700">${L('thrLbl')} ${THR}</text>`;
+  s += `<g class="needle" id="needle"><polygon points="147.5,150 152.5,150 150,${G.cy - G.r + 18}" fill="#18232f"/></g>
+        <circle cx="150" cy="150" r="10" fill="#fff" stroke="#18232f" stroke-width="4"/>
+        <text id="gscore" x="150" y="188" text-anchor="middle" font-size="30" font-weight="700" fill="#18232f" class="num"></text>`;
+  $('#gauge').innerHTML = s;
+}
+function setNeedle(score) {
+  $('#needle').style.transform = `rotate(${90 - ang(score) * 180 / Math.PI}deg)`;
+}
+
+/* ---------- contribution chart ---------- */
+let lastBars = null;
+function drawBars(phi, raw) {
+  lastBars = [phi, raw];
+  const wrap = $('.barwrap'), W = Math.max(300, wrap.clientWidth), Hh = Math.max(220, wrap.clientHeight), narrow = W < 520;
+  const order = MODEL.features.map((c, i) => i).sort((a, b) => Math.abs(phi[b]) - Math.abs(phi[a]));
+  const top = 24, rowH = clamp((Hh - top - 2) / order.length, narrow ? 34 : 24, 40), LW = narrow ? Math.min(150, W * 0.42) : Math.min(262, W * 0.4), cw = W - LW - 8, cx = LW + cw / 2;
+  const half = cw / 2 - (narrow ? 40 : 48), mx = Math.max(0.12, ...phi.map(Math.abs)), scale = half / mx;
+  const H = top + rowH * order.length + 2, fs = clamp(rowH * 0.4, 12, 13.5), bh = rowH * 0.54;
+  let s = `<text x="${cx - 8}" y="14" text-anchor="end" fill="#2a7f9e" font-size="12" font-weight="700">${L('axNo')}</text>
+           <text x="${cx + 8}" y="14" text-anchor="start" fill="#c8433b" font-size="12" font-weight="700">${L('axYes')}</text>`;
+  order.forEach((i, k) => {                                   // row stripes
+    if (k % 2 === 0) s += `<rect x="0" y="${top + k * rowH}" width="${W}" height="${rowH}" rx="6" fill="#f5f7fa"/>`;
+  });
+  for (const f of [-1, -0.5, 0.5, 1]) {                       // faint grid
+    const x = cx + f * half; s += `<line x1="${x}" y1="${top}" x2="${x}" y2="${top + rowH * order.length}" stroke="#d9e0e8" stroke-dasharray="2 3"/>`;
+  }
+  order.forEach((i, k) => {
+    const c = MODEL.features[i], v = phi[i], y = top + k * rowH, w = Math.abs(v) * scale;
+    const up = v >= 0, bw = Math.max(w, 3), x = up ? cx : cx - bw, ty = y + rowH / 2 + fs * 0.35;
+    s += (narrow
+      ? `<text x="${LW - 8}" y="${y + rowH / 2 - 2}" text-anchor="end" font-size="12">${fname(c)}</text><text x="${LW - 8}" y="${y + rowH / 2 + 11}" text-anchor="end" font-size="10.5" fill="#5b6877">${fmt(c, raw[c])}</text>`
+      : `<text x="${LW - 12}" y="${ty}" text-anchor="end" font-size="${fs}">${fname(c)} <tspan fill="#5b6877">${fmt(c, raw[c])}</tspan></text>`) + `
+          <rect x="${x}" y="${y + (rowH - bh) / 2}" width="${bw}" height="${bh}" rx="${bh / 2}" fill="${up ? '#cf5a52' : '#3a8fae'}"/>
+          <text class="val num" x="${up ? cx + bw + 7 : cx - bw - 7}" y="${ty}" font-size="${fs}" text-anchor="${up ? 'start' : 'end'}">${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}</text>`;
+  });
+  s += `<line x1="${cx}" y1="${top - 2}" x2="${cx}" y2="${top + rowH * order.length}" stroke="#18232f" stroke-width="1.6"/>`;
+  const b = $('#bars'); b.setAttribute('viewBox', `0 0 ${W} ${H}`); b.setAttribute('width', W); b.setAttribute('height', Math.min(H, Hh)); b.innerHTML = s;
+}
+new ResizeObserver(() => { if (lastBars) drawBars(...lastBars); }).observe(document.querySelector('.barwrap'));
+
+/* ---------- update ---------- */
+let timer = null;
+function update() { clearTimeout(timer); timer = setTimeout(render, 15); }
+function render() {
+  const raw = Object.assign({}, state);
+  if (MODEL.features.some((c) => raw[c] === undefined)) return;
+  const r = ELM.shap(MODEL, raw), score = r.output, pos = score > THR;
+  setNeedle(score);
+  $('#gscore').textContent = score.toFixed(2);
+  const zone = score < 0.35 ? 0 : score > 0.65 ? 2 : 1, vb = $('#vbadge');
+  vb.style.background = ['var(--low)', 'var(--mid)', 'var(--high)'][zone];
+  vb.style.color = zone === 1 ? '#18232f' : '#fff';
+  vb.textContent = (pos ? '▲ ' : '✓ ') + L(pos ? 'pos' : 'neg');
+  $('#vsub').textContent = zone === 1 ? L('subMid') : L(pos ? 'subPos' : 'subNeg');
+  const idx = r.phi.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]);
+  const nm = (i) => `${fname(MODEL.features[i])} (${fmt(MODEL.features[i], raw[MODEL.features[i]])})`;
+  const sg = (v) => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2);
+  const [uv, ui] = idx[0], [dv, di] = idx[idx.length - 1];
+  $('#chip-up').className = 'dchip ' + (uv > 0.005 ? 'up' : 'none');
+  $('#chip-up').innerHTML = uv > 0.005 ? `<small>${L('chipUp')}</small>${nm(ui)} <b class="num">${sg(uv)}</b>` : `<small>${L('chipUp0')}</small>${L('none')}`;
+  $('#chip-dn').className = 'dchip ' + (dv < -0.005 ? 'dn' : 'none');
+  $('#chip-dn').innerHTML = dv < -0.005 ? `<small>${L('chipDn')}</small>${nm(di)} <b class="num">${sg(dv)}</b>` : `<small>${L('chipDn0')}</small>${L('none')}`;
+  $('#st-base').textContent = r.baseline.toFixed(2); $('#st-score').textContent = score.toFixed(2); $('#st-thr').textContent = THR;
+  drawBars(r.phi, raw);
+  GROUPS.forEach(([, feats], gi) => { $('#ts' + gi).textContent = feats.slice(0, 4).map((c) => short(c, raw[c])).join(' · '); });
+}
+
+/* ---------- about dialog ---------- */
+function buildAbout() {
+  const m = MODEL.metrics, f = (x) => x.toFixed(1), g = T[lang].gl;
+  $('#about-t').textContent = L('aboutTitle');
+  const cols = T[lang].aboutCols;
+  $('#about-b').innerHTML =
+    `<h3>${L('about1')}</h3><p>${L('about1b')}</p>
+     <h3>${L('about2')}</h3><p>${L('about2b', MODEL.n_hidden, MODEL.activation, m.n_train, m.n_test)}</p>
+     <h3>${L('about3')}</h3><ul>${T[lang].about3b.map((x) => `<li>${x}</li>`).join('')}</ul>
+     <h3>${L('about4')}</h3><table><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr>` +
+    ['accuracy', 'precision', 'recall', 'f1'].map((k) => `<tr><td><b>${g[k][0]}</b></td><td>${g[k][1]}</td><td class="num">${f(m.holdout[k])}</td><td class="num">${f(m.cv5[k].mean)} ± ${f(m.cv5[k].sd)}</td></tr>`).join('') +
+    `</table><h3>${L('about5')}</h3><p>${L('discFull')}</p>`;
+}
+const dlg = $('#about');
+$('#about-btn').addEventListener('click', () => dlg.showModal());
+$('#about-x').addEventListener('click', () => dlg.close());
+dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });   // click on backdrop
+
+/* ---------- language ---------- */
+function applyLang() {
+  document.documentElement.lang = lang; document.title = L('htmlTitle');
+  document.querySelectorAll('[data-i]').forEach((e) => { e.textContent = L(e.dataset.i); });
+  document.querySelectorAll('[data-ia]').forEach((e) => e.setAttribute('aria-label', L(e.dataset.ia)));
+  document.querySelectorAll('#lang button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.l === lang));
+  GROUPS.forEach(([k], gi) => { $('#tt' + gi).textContent = L(k); });
+  $('#legend').textContent = L('legend');
+  for (const c of Object.keys(INFO)) {
+    const f = INFO[c], lab = $('#l-' + c);
+    const code = lang === 'en' && (c === 'age' || c === 'sex') ? '' : c + (f.levels ? '' : ', ');
+    lab.innerHTML = f.levels ? (code ? `${fname(c)} <small>(${c})</small>` : fname(c)) : `${fname(c)} <small>(${code}${unit(c)})</small>`;
+    if (f.levels) {
+      for (const v of Object.keys(f.levels)) {
+        $('#os-' + c + '-' + v).textContent = c === 'sex' || c === 'ca' ? lvl(c, v) : v + ' · ' + lvl(c, v);
+        $('#ol-' + c + '-' + v).title = `${c} = ${v}: ${lvl(c, v)}`;
+      }
+    } else {
+      $('#n-' + c).setAttribute('aria-label', fname(c));
+      if ($('#n-' + c).classList.contains('bad')) $('#e-' + c).textContent = L('range', f.min, f.max);
+    }
+  }
+  buildAbout();
+  const m = MODEL.metrics, f1 = (x) => x.toFixed(1);
+  $('#testlbl').textContent = L('test', m.n_test);
+  $('#metrics').innerHTML = [['Acc', 'accuracy'], ['Prec', 'precision'], ['Rec', 'recall'], ['F1', 'f1']]
+    .map(([n, k]) => `<div class="m" title="${L('cv')}: ${f1(m.cv5[k].mean)} ± ${f1(m.cv5[k].sd)}"><span>${n}</span><b class="num">${f1(m.holdout[k])}</b><small class="num">(CV ${f1(m.cv5[k].mean)})</small></div>`).join('');
+  $('#disc').textContent = L('disc'); $('#disc').title = L('discFull');
+  drawGauge();
+  render();
+}
+document.querySelectorAll('#lang button').forEach((b) => b.addEventListener('click', () => {
+  lang = b.dataset.l;
+  try { localStorage.setItem('hd-lang', lang); } catch (e) { /* ignore */ }
+  applyLang();
+}));
+
+const H = location.hash;
+try { lang = localStorage.getItem('hd-lang') === 'en' ? 'en' : 'th'; } catch (e) { /* ignore */ }
+if (/(^|[#,])en(,|$)/.test(H)) lang = 'en'; else if (/(^|[#,])th(,|$)/.test(H)) lang = 'th';
+selectTab(H.includes('tab2') ? 1 : 0);
+Object.assign(state, H.includes('low') ? PRESETS.low : PRESETS.high);
+setAll(state);
+applyLang();
+</script>
+</body>
+</html>
